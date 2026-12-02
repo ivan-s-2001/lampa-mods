@@ -1,0 +1,54 @@
+name: Build native Nuvio player preview
+on:
+  push:
+    branches: [feature/native-nuvio-player]
+    paths: ['android/nuvio/**', '.github/workflows/nuvio-player.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: pins
+        run: |
+          echo "nuvio=$(jq -r .revision android/nuvio/upstream.json)" >> "$GITHUB_OUTPUT"
+          echo "web=$(jq -r .web.revision android/nuvio/upstream.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: NuvioMedia/NuvioTV
+          ref: ${{ steps.pins.outputs.nuvio }}
+          path: _upstream/nuvio
+      - uses: actions/checkout@v4
+        with:
+          repository: yumata/lampa
+          ref: ${{ steps.pins.outputs.web }}
+          path: _upstream/web
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Prepare native player host
+        run: |
+          python3 android/nuvio/prepare.py --nuvio _upstream/nuvio --web _upstream/web
+          node --check _upstream/nuvio/app/src/main/assets/lampa/cinemahall.js
+      - name: Build original Nuvio fullDebug runtime
+        working-directory: _upstream/nuvio
+        run: |
+          touch local.properties local.dev.properties
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/ci-debug.jks" -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          export NUVIO_RELEASE_STORE_FILE="$RUNNER_TEMP/ci-debug.jks"
+          export NUVIO_RELEASE_KEY_ALIAS=androiddebugkey
+          export NUVIO_RELEASE_KEY_PASSWORD=android
+          export NUVIO_RELEASE_STORE_PASSWORD=android
+          python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+          bash ./gradlew :app:assembleFullDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CinemaHall-Nuvio-native-preview
+          path: _upstream/nuvio/app/build/outputs/apk/full/debug/*.apk
+          if-no-files-found: error

@@ -1,0 +1,8 @@
+{
+  "repository": "NuvioMedia/NuvioTV",
+  "revision": "5c42715902560eefa80acf689319f095d571c9a6",
+  "web": {
+    "repository": "yumata/lampa",
+    "revision": "86f3afa5997793242cc2a081da96efb0934ae71f"
+  }
+}

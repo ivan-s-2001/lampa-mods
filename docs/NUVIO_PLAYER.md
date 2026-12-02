@@ -1,0 +1,46 @@
+# Native Nuvio player integration — experimental
+
+The goal is the original player, not a visual imitation. Keep Nuvio's full
+runtime intact, including Hilt, Compose, Media3, mpv, subtitle rendering,
+device preferences and the embedded Nuvio Engine. Use the existing packaged
+Lampa UI as the catalog surface. This avoids copying hundreds of interdependent
+Kotlin files into the older Lampa Gradle build.
+
+## First increment
+
+- Separate experimental preparation script and CI workflow; main Lampa/TorrServer build untouched.
+- Pinned Nuvio source revision and existing Lampa web revision.
+- Lampa as the Home route, using an origin-scoped WebView message bridge.
+- Native playback request validation and original Screen.Player.createRoute.
+- Existing Nuvio player screen, controllers and P2P engine are not rewritten.
+- Movie handoff by verified v1 info-hash, with trackers from the selected magnet.
+- Return to the retained WebView on exit or error; playback settings via native route.
+- Direct HTTP(S) playback is accepted by the bridge, but not connected to every legacy Lampa plugin.
+- Separate debug package; no replacement of the user's existing APK.
+
+## Not yet implemented / not verified
+
+- Compilation, device smoke test and pixel/remote-control parity.
+- Exact series file index/filename mapping from Lampa: reject ambiguous torrent packs
+  rather than silently play an incorrect episode. V2-only hashes are also rejected.
+- Bidirectional timeline, resume migration, next episode/source selection and
+  automatic retry between Lampa candidates. Original Nuvio codec fallback is
+  retained but cross-catalog fallback is not wired.
+- Original Nuvio autoplay ranking/settings mapped onto Lampa metadata and candidates.
+- WebView focus and lifecycle on low-memory devices, HDR/Dolby Vision on supported
+  hardware, subtitle/audio track switching, AFR, native buffer settings.
+- Full Lampa navigation and browser/plugin compatibility, including ordinary
+  Lampa playback actions bypassing CinemaHall. Existing web plugins that call
+  TorrServer are not automatically compatible with this native preview.
+- Upstream licensing, trademarks and distribution obligations must be audited
+  before publishing derivative binaries. Retain upstream notices and sources.
+
+## Acceptance checks
+
+Use legally available test material (e.g. Big Buck Bunny) and device-local
+samples, plus a controlled torrent with multiple episode files. Compare the
+same source on upstream Nuvio and the preview: startup, D-pad focus, overlays,
+seek, pause, audio/subtitles, engine switching, HDR/AFR, cache/cleanup and
+return to the original Lampa card. No claim of one-to-one parity until those
+checks pass. No installed external video player or TorrServer should be
+required for the new native path.
