@@ -73,12 +73,20 @@ internal class CinemaHallWebSession(
                     val raw = message.data ?: error("Empty request")
                     require(raw.length <= 32768) { "Request too large" }
                     val json = JSONObject(raw)
-                    val route = if (json.optString("action") == "settings") {
-                        Screen.PlaybackSettings.route
-                    } else {
-                        CinemaHallPlaybackRequest.from(json).route()
+                    when (json.optString("action")) {
+                        "progress" -> {
+                            reply.postMessage(JSONObject().put("action", "progress")
+                                .put("ok", true).put("items", CinemaHallProgress.snapshot(context)).toString())
+                            return@addWebMessageListener
+                        }
+                        "settings" -> check(openRoute(Screen.PlaybackSettings.route)) { "Player is already open" }
+                        "play" -> {
+                            val request = CinemaHallPlaybackRequest.from(json)
+                            check(openRoute(request.route())) { "Player is already open" }
+                            CinemaHallProgress.register(context, request)
+                        }
+                        else -> error("Unsupported action")
                     }
-                    check(openRoute(route)) { "Player is already open" }
                 }
                 reply.postMessage(JSONObject().apply {
                     put("ok", result.isSuccess)
@@ -89,6 +97,12 @@ internal class CinemaHallWebSession(
             Toast.makeText(context, "Update Android System WebView for native playback", Toast.LENGTH_LONG).show()
         }
         loadUrl(START)
+    }
+
+    fun syncProgress() {
+        if (view.url?.startsWith("$ORIGIN/assets/lampa/") != true) return
+        val data = JSONObject.quote(CinemaHallProgress.snapshot(view.context).toString())
+        view.evaluateJavascript("window.CinemaHallApplyProgress && window.CinemaHallApplyProgress(JSON.parse($data));", null)
     }
 
     fun destroy() {
@@ -102,6 +116,7 @@ internal class CinemaHallWebSession(
 internal fun CinemaHallWebScreen(session: CinemaHallWebSession) {
     DisposableEffect(session) {
         session.view.onResume()
+        session.syncProgress()
         onDispose { session.view.onPause() }
     }
     AndroidView(

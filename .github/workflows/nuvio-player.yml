@@ -49,7 +49,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
           python3 native/usenet/scripts/fetch_prebuilts.py
           python3 native/usenet/scripts/check_prebuilts.py
-          bash ./gradlew :app:assembleFullDebug --stacktrace
+          bash ./gradlew :app:testFullDebugUnitTest --tests '*CinemaHallEpisodeSelectorTest' :app:assembleFullDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: CinemaHall-Nuvio-native-preview

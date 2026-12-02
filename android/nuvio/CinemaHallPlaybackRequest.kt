@@ -21,7 +21,8 @@ internal data class CinemaHallPlaybackRequest(
     val poster: String?,
     val backdrop: String?,
     val streamName: String?,
-    val trackers: List<String>
+    val trackers: List<String>,
+    val catalogKey: String?
 ) {
     fun route(): String = Screen.Player.createRoute(
         streamUrl = url,
@@ -73,9 +74,6 @@ internal data class CinemaHallPlaybackRequest(
             val filename = json.string("filename")
             if (type == "series") {
                 require(season != null && episode != null && episode > 0) { "Missing episode identity" }
-                require(hash == null || file != null || filename != null) {
-                    "Torrent episode requires a verified file index or filename"
-                }
             }
             val url = hash?.let { "torrent://$it" } ?: http(json.string("url"))
                 ?: error("Expected HTTP(S) URL or torrent info-hash")
@@ -93,7 +91,7 @@ internal data class CinemaHallPlaybackRequest(
                 url, title, json.string("contentId"), json.string("videoId"),
                 type, season, episode, hash, file, filename,
                 http(json.string("poster")), http(json.string("backdrop")),
-                json.string("streamName"), trackers
+                json.string("streamName"), trackers, json.string("catalogKey")?.take(256)
             )
         }
     }

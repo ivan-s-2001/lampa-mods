@@ -75,12 +75,7 @@ def patch_plugin(text):
     anchor = "    function beginPlayback(s, candidates, back, resolved, nativeReady) {"
     text = replace_once(text, anchor, anchor + """
         if (root.CinemaHallPlayer) {
-            // The Nuvio torrent service selects the movie file. A series pack
-            // without a verified file index must not silently play another episode.
-            if (s.serial) {
-                notify('В нативном preview для сериалов ещё требуется точное сопоставление файла серии.');
-                back(); return;
-            }
+            if (s.serial && !s.target) { notify('Выбери серию'); back(); return; }
             var candidate = candidates.find(function (c) { return /^btih:[a-f0-9]{40}$/i.test(c.hash || ''); });
             if (!candidate) { notify('Нет источника с подтверждённым v1 info-hash'); back(); return; }
             var trackers = [];
@@ -92,14 +87,19 @@ def patch_plugin(text):
                 });
             });
             var id = s.movie.imdb_id || (s.movie.id != null ? 'tmdb:' + s.movie.id : null);
-            root.CinemaHallPlayer.onmessage = function (event) {
-                try { var reply = JSON.parse(event.data); if (!reply.ok) { notify(reply.error || 'Плеер не запустился'); back(); } }
-                catch (_) { notify('Ошибка ответа нативного плеера'); back(); }
+            if (!id) { notify('У карточки нет идентификатора'); back(); return; }
+            var target = s.serial ? s.target : null;
+            var videoId = target ? id + ':' + target.season + ':' + target.episode : id;
+            api.nativeReply = function (reply) {
+                if (!reply.ok) { notify(reply.error || 'Плеер не запустился'); back(); }
+                else L.Favorite.add('history', s.movie, 100);
             };
             closeLoading();
             root.CinemaHallPlayer.postMessage(JSON.stringify({
                 action:'play', title:s.movie.title || s.movie.name || s.query,
-                contentType:'movie', contentId:id, videoId:id,
+                contentType:target ? 'series' : 'movie', contentId:id, videoId:videoId,
+                season:target ? target.season : null, episode:target ? target.episode : null,
+                catalogKey:cardKey(s.movie),
                 infoHash:candidate.hash.slice(5), streamName:candidate.title,
                 trackers:trackers.slice(0,32)
             }));
@@ -108,6 +108,30 @@ def patch_plugin(text):
     # Only the native preview uses this setting; leave ordinary Lampa intact.
     anchor = "        if (root.CinemaHallNative) {\n            $('body').addClass('ch-native');"
     text = replace_once(text, anchor, """        if (root.CinemaHallPlayer) {
+            root.CinemaHallApplyProgress = function (items) {
+                var all = L.Storage.get('ch_resume',{}), changed = false;
+                Object.keys(items || {}).forEach(function (key) {
+                    var p = items[key];
+                    if (!p || typeof p.time !== 'number' || typeof p.duration !== 'number' || p.duration <= 0) return;
+                    if (!all[key] || Number(p.updated) > Number(all[key].updated || 0)) {
+                        all[key] = {season:p.season,episode:p.episode,time:p.time,duration:p.duration,completed:!!p.completed,updated:p.updated};
+                        changed = true;
+                    }
+                });
+                var keys = Object.keys(all).sort(function(a,b) { return (all[b].updated || 0) - (all[a].updated || 0); });
+                keys.slice(100).forEach(function(key) { delete all[key]; changed = true; });
+                if (changed) L.Storage.set('ch_resume',all);
+            };
+            root.CinemaHallPlayer.onmessage = function (event) {
+                try {
+                    var reply = JSON.parse(event.data);
+                    if (reply.action === 'progress') { if (reply.ok) root.CinemaHallApplyProgress(reply.items); return; }
+                    var cb = api.nativeReply; api.nativeReply = null;
+                    if (cb) cb(reply);
+                    else if (!reply.ok) notify(reply.error || 'Ошибка нативного плеера');
+                } catch (_) { notify('Ошибка ответа нативного плеера'); }
+            };
+            root.CinemaHallPlayer.postMessage(JSON.stringify({action:'progress'}));
             L.Storage.set('ch_replace_watch',true);
             L.Storage.set('ch_start_home',true);
             L.SettingsApi.addParam({component:'ch_streams',param:{name:'ch_native_player_settings',type:'button'},field:{name:'Настройки плеера Nuvio'},onChange:function () {
@@ -126,8 +150,46 @@ def prepare(nuvio, web):
     nav = source / "ui/navigation"
     host = nav / "NuvioNavHost.kt"
     host.write_text(patch_nav(host.read_text()))
-    for name in ("CinemaHallWebSession.kt", "CinemaHallPlaybackRequest.kt"):
+    for name in ("CinemaHallWebSession.kt", "CinemaHallPlaybackRequest.kt", "CinemaHallProgress.kt"):
         shutil.copyfile(HERE / name, nav / name)
+    torrent = source / "core/torrent"
+    shutil.copyfile(HERE / "CinemaHallEpisodeSelector.kt", torrent / "CinemaHallEpisodeSelector.kt")
+    test_dir = app / "src/test/java/com/nuvio/tv/core/torrent"
+    shutil.copyfile(HERE / "CinemaHallEpisodeSelectorTest.kt", test_dir / "CinemaHallEpisodeSelectorTest.kt")
+    service = torrent / "TorrentService.kt"
+    text = service.read_text()
+    text = replace_once(text, "trackers: List<String> = emptyList()\n    ): String = withContext(Dispatchers.IO)", "trackers: List<String> = emptyList(),\n        episodeTarget: Pair<Int, Int>? = null\n    ): String = withContext(Dispatchers.IO)")
+    text = replace_once(text, "startStreamLocked(infoHash, fileIdx, filename, trackers)", "startStreamLocked(infoHash, fileIdx, filename, trackers, episodeTarget)")
+    text = replace_once(text, "trackers: List<String>\n    ): String {", "trackers: List<String>,\n        episodeTarget: Pair<Int, Int>?\n    ): String {")
+    text = replace_once(text, 'phase.set("prepare_stream")', '''phase.set("prepare_stream")
+            val resolvedFileIndex = if (episodeTarget != null && fileIdx == null && filename == null) {
+                val files = resolvedEngine.files(torrentId).filterNot { it.pathTruncated }
+                CinemaHallEpisodeSelector.select(files.map { it.index to it.path }, episodeTarget.first, episodeTarget.second)
+                    ?: error("No unique matching episode in this torrent")
+            } else fileIdx''')
+    text = replace_once(text, "fileIndex = fileIdx,", "fileIndex = resolvedFileIndex,")
+    service.write_text(text)
+    player = source / "ui/screens/player"
+    controller = player / "PlayerRuntimeControllerTorrent.kt"
+    text = controller.read_text()
+    text = replace_once(text, "return torrentService.startStream(infoHash, fileIdx, effectiveFilename, trackers)", """val target = if (navigationArgs.addonName == "CinemaHall" && contentType == "series") {
+        val season = currentSeason
+        val episode = currentEpisode
+        if (season != null && episode != null) season to episode else null
+    } else null
+    return torrentService.startStream(infoHash, fileIdx, effectiveFilename, trackers, target)""")
+    controller.write_text(text)
+    events = player / "PlayerRuntimeControllerPlaybackEvents.kt"
+    text = events.read_text()
+    text = replace_once(text, "if (position < 1000) return\n\n    val fallbackPercent", """if (position < 1000) return
+    if (navigationArgs.addonName == "CinemaHall") {
+        com.nuvio.tv.ui.navigation.CinemaHallProgress.record(
+            context, currentVideoId, currentSeason, currentEpisode, position, duration, naturalEnd
+        )
+    }
+
+    val fallbackPercent""")
+    events.write_text(text)
 
     activity = source / "MainActivity.kt"
     text = activity.read_text()

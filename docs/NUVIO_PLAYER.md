@@ -44,3 +44,7 @@ seek, pause, audio/subtitles, engine switching, HDR/AFR, cache/cleanup and
 return to the original Lampa card. No claim of one-to-one parity until those
 checks pass. No installed external video player or TorrServer should be
 required for the new native path.
+
+## Increment 2
+
+Native episode selection now reads the actual file list through the exact bundled Nuvio Engine v0.1.7 API. It accepts a unique SxxExxx or NxNN match, rejecting samples, multi-episode ranges, truncated paths and ambiguous matches. More filename conventions still need coverage. The upstream Nuvio progress save hook additionally mirrors per-card position to durable local storage and merges it back into Lampa on return/start. Original Nuvio resume still uses its own repository; migration of pre-existing Lampa timestamps, next-episode and cross-source retry remain open. Compile/device testing is required.
