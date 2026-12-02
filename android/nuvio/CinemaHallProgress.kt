@@ -35,7 +35,7 @@ internal object CinemaHallProgress {
         val items = snapshot(context)
         val old = items.optJSONObject(key)
         val completed = naturalEnd || positionMs.toDouble() / durationMs >= 0.95 ||
-            (old?.optString("session") == session && old.optBoolean("completed"))
+            (old?.optString("session") == session && old?.optBoolean("completed") == true)
         items.put(key, JSONObject().apply {
             put("season", season ?: JSONObject.NULL)
             put("episode", episode ?: JSONObject.NULL)

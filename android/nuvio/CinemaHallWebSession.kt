@@ -83,6 +83,7 @@ internal class CinemaHallWebSession(
                         "play" -> {
                             val request = CinemaHallPlaybackRequest.from(json)
                             check(openRoute(request.route())) { "Player is already open" }
+                            CinemaHallSources.register(request, json)
                             CinemaHallProgress.register(context, request)
                         }
                         else -> error("Unsupported action")

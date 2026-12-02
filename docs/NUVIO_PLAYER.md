@@ -48,3 +48,7 @@ required for the new native path.
 ## Increment 2
 
 Native episode selection now reads the actual file list through the exact bundled Nuvio Engine v0.1.7 API. It accepts a unique SxxExxx or NxNN match, rejecting samples, multi-episode ranges, truncated paths and ambiguous matches. More filename conventions still need coverage. The upstream Nuvio progress save hook additionally mirrors per-card position to durable local storage and merges it back into Lampa on return/start. Original Nuvio resume still uses its own repository; migration of pre-existing Lampa timestamps, next-episode and cross-source retry remain open. Compile/device testing is required.
+
+## Increment 3 — source selection
+
+Lampa now sends a bounded, deduplicated snapshot (up to 12 sources) instead of just one hash. Native source panel is populated from that snapshot. The original StreamAutoPlaySelector applies first-stream / regex / addon preferences. An explicit automatic click uses FIRST_STREAM when the Nuvio preference is MANUAL; manual quality selections keep the first candidate in that quality group. For direct torrent preparation only, fallback is enabled by the existing Nuvio fallback setting, capped to six distinct attempts with the configured timeout; cancellation is propagated. This is not a claim that first-frame/decoder or mid-play fallback and next-episode catalog integration are complete. No new resolver or codec is introduced.

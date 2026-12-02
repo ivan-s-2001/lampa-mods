@@ -22,7 +22,8 @@ internal data class CinemaHallPlaybackRequest(
     val backdrop: String?,
     val streamName: String?,
     val trackers: List<String>,
-    val catalogKey: String?
+    val catalogKey: String?,
+    val sourceDescription: String?
 ) {
     fun route(): String = Screen.Player.createRoute(
         streamUrl = url,
@@ -91,7 +92,7 @@ internal data class CinemaHallPlaybackRequest(
                 url, title, json.string("contentId"), json.string("videoId"),
                 type, season, episode, hash, file, filename,
                 http(json.string("poster")), http(json.string("backdrop")),
-                json.string("streamName"), trackers, json.string("catalogKey")?.take(256)
+                json.string("streamName"), trackers, json.string("catalogKey")?.take(256), json.string("sourceDescription")?.take(1024)
             )
         }
     }

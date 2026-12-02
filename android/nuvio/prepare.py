@@ -76,16 +76,22 @@ def patch_plugin(text):
     text = replace_once(text, anchor, anchor + """
         if (root.CinemaHallPlayer) {
             if (s.serial && !s.target) { notify('Выбери серию'); back(); return; }
-            var candidate = candidates.find(function (c) { return /^btih:[a-f0-9]{40}$/i.test(c.hash || ''); });
-            if (!candidate) { notify('Нет источника с подтверждённым v1 info-hash'); back(); return; }
-            var trackers = [];
-            (candidate.links || []).forEach(function (link) {
-                if (!/^magnet:/i.test(link)) return;
-                link.slice(link.indexOf('?') + 1).split('&').forEach(function (part) {
-                    if (!/^tr=/i.test(part)) return;
-                    try { trackers.push(decodeURIComponent(part.slice(3))); } catch (_) {}
+            function nativeCandidate(c) {
+                var trackers = [];
+                (c.links || []).forEach(function (link) {
+                    if (!/^magnet:/i.test(link)) return;
+                    link.slice(link.indexOf('?') + 1).split('&').forEach(function (part) {
+                        if (!/^tr=/i.test(part)) return;
+                        try { trackers.push(decodeURIComponent(part.slice(3))); } catch (_) {}
+                    });
                 });
-            });
+                return {infoHash:c.hash.slice(5),streamName:String(c.title || '').slice(0,250),
+                    description:('Seeds: ' + (c.seeds || 0) + ' · ' + (c.trackers || []).join(', ')).slice(0,250),
+                    trackers:unique(trackers).filter(function(t) { return t.length <= 256; }).slice(0,5)};
+            }
+            var choices = candidates.filter(function (c) { return /^btih:[a-f0-9]{40}$/i.test(c.hash || ''); }).slice(0,12).map(nativeCandidate);
+            if (!choices.length) { notify('Нет источника с подтверждённым v1 info-hash'); back(); return; }
+            var candidate = choices[0];
             var id = s.movie.imdb_id || (s.movie.id != null ? 'tmdb:' + s.movie.id : null);
             if (!id) { notify('У карточки нет идентификатора'); back(); return; }
             var target = s.serial ? s.target : null;
@@ -100,11 +106,14 @@ def patch_plugin(text):
                 contentType:target ? 'series' : 'movie', contentId:id, videoId:videoId,
                 season:target ? target.season : null, episode:target ? target.episode : null,
                 catalogKey:cardKey(s.movie),
-                infoHash:candidate.hash.slice(5), streamName:candidate.title,
-                trackers:trackers.slice(0,32)
+                infoHash:candidate.infoHash, streamName:candidate.streamName,
+                sourceDescription:candidate.description, trackers:candidate.trackers,
+                automatic:!!s.nativeAutomatic, candidates:choices
             }));
             return;
         }""")
+    text = replace_once(text, "    function automatic(s) {", "    function automatic(s) {\n        s.nativeAutomatic = true;")
+    text = replace_once(text, "closeLoading(); beginPlayback(s, items.slice().sort(rank)", "s.nativeAutomatic = false; closeLoading(); beginPlayback(s, items.slice().sort(rank)")
     # Only the native preview uses this setting; leave ordinary Lampa intact.
     anchor = "        if (root.CinemaHallNative) {\n            $('body').addClass('ch-native');"
     text = replace_once(text, anchor, """        if (root.CinemaHallPlayer) {
@@ -150,7 +159,7 @@ def prepare(nuvio, web):
     nav = source / "ui/navigation"
     host = nav / "NuvioNavHost.kt"
     host.write_text(patch_nav(host.read_text()))
-    for name in ("CinemaHallWebSession.kt", "CinemaHallPlaybackRequest.kt", "CinemaHallProgress.kt"):
+    for name in ("CinemaHallWebSession.kt", "CinemaHallPlaybackRequest.kt", "CinemaHallProgress.kt", "CinemaHallSources.kt"):
         shutil.copyfile(HERE / name, nav / name)
     torrent = source / "core/torrent"
     shutil.copyfile(HERE / "CinemaHallEpisodeSelector.kt", torrent / "CinemaHallEpisodeSelector.kt")
@@ -190,6 +199,42 @@ def prepare(nuvio, web):
 
     val fallbackPercent""")
     events.write_text(text)
+
+    startup = player / "PlayerRuntimeControllerStartup.kt"
+    text = startup.read_text()
+    text = replace_once(text, """                val localUrl = startTorrentStream(
+                    infoHash = infoHash,
+                    fileIdx = navigationArgs.fileIdx,
+                    filename = navigationArgs.filename,
+                    trackers = navigationArgs.torrentTrackers
+                )""", """                val localUrl = if (navigationArgs.addonName == "CinemaHall") {
+                    prepareCinemaHallInitialTorrent(infoHash)
+                } else startTorrentStream(
+                    infoHash = infoHash,
+                    fileIdx = navigationArgs.fileIdx,
+                    filename = navigationArgs.filename,
+                    trackers = navigationArgs.torrentTrackers
+                )""")
+    text = replace_once(text, "playbackIdentity = infoHash\n                )", "playbackIdentity = currentInfoHash ?: infoHash\n                )")
+    startup.write_text(text)
+    shutil.copyfile(HERE / "CinemaHallTorrentStartup.kt", player / "CinemaHallTorrentStartup.kt")
+    streams = player / "PlayerRuntimeControllerStreams.kt"
+    text = streams.read_text()
+    text = replace_once(text, "internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {", """internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {
+    if (navigationArgs.addonName == "CinemaHall") {
+        val sources = com.nuvio.tv.ui.navigation.CinemaHallSources.forVideo(currentVideoId)?.streams.orEmpty()
+        if (sources.isNotEmpty()) {
+            sourceFilterFullList = sources
+            _uiState.update {
+                it.copy(isLoadingSourceStreams = false, sourceStreamsError = null,
+                    sourceAllStreams = sources, sourceFilteredStreams = sources,
+                    sourceAvailableAddons = listOf("CinemaHall"), sourceSelectedAddonFilter = null,
+                    sourceChips = emptyList())
+            }
+            return
+        }
+    }""")
+    streams.write_text(text)
 
     activity = source / "MainActivity.kt"
     text = activity.read_text()
